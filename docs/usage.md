@@ -42,6 +42,29 @@ On Windows the TUN adapter's GUID is derived from its name, as in mihomo and sin
 profile for it across restarts. Profiles that older Concord builds left behind with a random GUID each time
 (`Network 2`, `Network 3`, and so on) are not removed.
 
+### Running Under A Service Manager
+
+A service that invokes `mihomo` can use the same executable under that name. `-v` prints
+`Mihomo compatible Concord-<version>`. `--version` prints only the version. For a service that writes
+`config.yaml` into its working directory:
+
+```sh
+concord -d /etc/proxy/run -t
+concord -d /etc/proxy/run
+```
+
+`-t` can precede or follow `-d`. It checks the file without starting any services. A successful check cannot
+guarantee that ports or the TUN device will be available. Without `-t` the core stays in the foreground,
+reads the same file on SIGHUP and stops on SIGTERM. A command starting with `-d` or `-f` exits with an error
+if initial configuration falls back or the engine reports a service fault at startup. `concord run` keeps
+serving the available listeners in that case.
+
+On OpenWrt, check `readlink -f /usr/bin/mihomo` and the free space on the writable filesystem before switching.
+Keep a backup off the router. Check the generated profile with the new executable first, then stop the service,
+replace the link target, preserve executable permissions and restart the service. Check DNS and forwarding from
+a LAN client. Restore the backup with the service stopped if either fails. A package upgrade can replace the file.
+Existing dashboard files under `external-ui` are served; the core does not download or upgrade the dashboard.
+
 ### Running As A Server
 
 A profile whose `listeners` declare protocol servers runs as a server with the same command; there is no separate

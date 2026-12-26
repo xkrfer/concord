@@ -12,12 +12,20 @@ use concord_proto::{ApiError, ErrorData};
 use futures_util::StreamExt;
 use tokio_util::sync::CancellationToken;
 
+use super::check;
+
 pub const USAGE: &str = "\
 Usage: concord run [-c <file>] [-d <directory>] [options]
+       concord -d <directory> [-f <file>] [-t]
+       concord -t (-c <file> | -d <directory>) [--android] [--document]
 
   -c, -f, --config <file>             The Clash profile to run [default: <directory>/config.yaml]
   -d, --directory <directory>         Home of the working config, geo data and provider caches
                                       [default: ~/.config/concord]
+  -t                                  Check the profile and print JSON warnings, without starting
+      --android                       Check as the Android build loads it
+      --document                      Include the saved profile and digest in the check result
+  -v, --version                       Print a compatibility banner or just the version
       --memory-watchdog               Enable the process memory watchdog (Available mode)
       --memory-limit <bytes>          Enable the watchdog with a process memory limit in bytes
       --memory-safety-margin <bytes>  Safety margin in bytes for the memory watchdog
@@ -32,6 +40,7 @@ const CONFIG_FILE: &str = "config.yaml";
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Run(Options),
+    Check(check::Options),
     Help,
 }
 
@@ -48,6 +57,9 @@ pub struct Options {
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> {
     let mut config = None;
     let mut home = None;
+    let mut test = false;
+    let mut android = false;
+    let mut document = false;
     let mut memory_watchdog = None;
     let mut memory_limit = None;
     let mut memory_safety_margin = None;
@@ -56,12 +68,18 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Command::Help),
+            "-t" => test = true,
+            "--android" => android = true,
+            "--document" => document = true,
             "-c" | "-f" | "--config" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
                 config = Some(PathBuf::from(value));
             }
             "-d" | "--directory" => {
                 let value = args.next().ok_or_else(|| format!("{arg} needs a value"))?;
+                if value.is_empty() {
+                    return Err(format!("{arg} needs a directory"));
+                }
                 home = Some(PathBuf::from(value));
             }
             "--memory-watchdog" => memory_watchdog = Some(true),
@@ -85,6 +103,26 @@ pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Command, String> 
             _ => return Err(format!("unexpected argument {arg}")),
         }
     }
+    if test {
+        if memory_watchdog.is_some()
+            || memory_report_only.is_some()
+            || memory_limit.is_some()
+            || memory_safety_margin.is_some()
+        {
+            return Err("memory options cannot be used with -t".into());
+        }
+        let path = config
+            .or_else(|| home.map(|dir| dir.join(CONFIG_FILE)))
+            .ok_or("-t needs -c <file> or -d <directory>")?;
+        return Ok(Command::Check(check::Options {
+            config: path.to_string_lossy().into_owned(),
+            android,
+            document,
+        }));
+    }
+    if android || document {
+        return Err("--android and --document require -t".into());
+    }
     let home = match home {
         Some(home) => home,
         None => default_home().ok_or("no home directory is known; pass -d")?,
@@ -104,7 +142,7 @@ fn default_home() -> Option<PathBuf> {
     Some(PathBuf::from(home).join(".config").join("concord"))
 }
 
-pub async fn run(control: Arc<Control>, options: Options) -> ExitCode {
+pub async fn run(control: Arc<Control>, options: Options, supervised: bool) -> ExitCode {
     let controller_stop = CancellationToken::new();
     let controller = tokio::spawn(concord_controller::serve(
         Arc::clone(&control),
@@ -120,7 +158,7 @@ pub async fn run(control: Arc<Control>, options: Options) -> ExitCode {
         biased;
         () = &mut terminated => None,
         () = hangup.recv() => Some(Err("SIGHUP before the core had started".to_owned())),
-        started = start(&control, &options) => Some(started),
+        started = start(&control, &options, supervised) => Some(started),
     };
     let code = match started {
         None => ExitCode::SUCCESS,
@@ -140,7 +178,11 @@ pub async fn run(control: Arc<Control>, options: Options) -> ExitCode {
     code
 }
 
-async fn start(control: &Arc<Control>, options: &Options) -> Result<PathBuf, String> {
+async fn start(
+    control: &Arc<Control>,
+    options: &Options,
+    supervised: bool,
+) -> Result<PathBuf, String> {
     let home = std::path::absolute(&options.home)
         .map_err(|err| format!("{}: {err}", options.home.display()))?;
     std::fs::create_dir_all(&home).map_err(|err| format!("{}: {err}", home.display()))?;
@@ -161,11 +203,14 @@ async fn start(control: &Arc<Control>, options: &Options) -> Result<PathBuf, Str
         ..Default::default()
     });
     point(control, options).map_err(|err| err.to_string())?;
-    load(control, options, &home).await?;
+    load(control, options, &home, supervised).await?;
     control
         .engine_start(Default::default())
         .await
         .map_err(|err| err.to_string())?;
+    if supervised && let Some(fault) = control.engine().faults().into_iter().next() {
+        return Err(fault.message);
+    }
     Ok(home)
 }
 
@@ -184,7 +229,12 @@ fn absolute(path: &Path) -> std::io::Result<PathBuf> {
 /// Applies the profile `-f` names, which the working copy takes once it is installed, or the
 /// working copy itself, which is read once and not written back. A bad edit followed by SIGHUP
 /// leaves the running config and the working copy alone.
-async fn load(control: &Control, options: &Options, home: &Path) -> Result<(), String> {
+async fn load(
+    control: &Control,
+    options: &Options,
+    home: &Path,
+    supervised: bool,
+) -> Result<(), String> {
     let source = match options.config.as_deref() {
         Some(config) => absolute(config).map_err(|err| err.to_string())?,
         None => home.join(CONFIG_FILE),
@@ -197,13 +247,14 @@ async fn load(control: &Control, options: &Options, home: &Path) -> Result<(), S
         // A profile that loads but cannot be built falls back while no config is in force: the
         // core runs the built-in default, which a controller can replace.
         Err(err)
-            if matches!(
-                err.data,
-                ErrorData::Rejected {
-                    fell_back: Some(true),
-                    ..
-                }
-            ) =>
+            if !supervised
+                && matches!(
+                    err.data,
+                    ErrorData::Rejected {
+                        fell_back: Some(true),
+                        ..
+                    }
+                ) =>
         {
             eprintln!(
                 "[ERROR] {}: {err}; running the built-in default",
@@ -233,7 +284,7 @@ async fn serve(
         }
         let reloaded = tokio::select! {
             () = &mut terminated => return,
-            reloaded = load(control, options, home) => reloaded,
+            reloaded = load(control, options, home, false) => reloaded,
         };
         match reloaded {
             Ok(()) => eprintln!("[INFO] reloaded the config"),
@@ -446,7 +497,7 @@ mod tests {
 
     async fn load(control: &Control, options: &Options, home: &Path) -> Result<(), String> {
         point(control, options).map_err(|err| err.to_string())?;
-        super::load(control, options, home).await
+        super::load(control, options, home, false).await
     }
 
     fn run_options(home: &Path, config: Option<&str>) -> Options {

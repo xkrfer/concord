@@ -49,28 +49,31 @@ fn main() -> ExitCode {
         eprintln!("Arguments error");
         return ExitCode::FAILURE;
     };
-    if concord_platform::is_setuid_elevated() && (first == "-t" || first == "run") {
-        eprintln!("[ERROR] standalone modes are disabled when running setuid");
-        return ExitCode::FAILURE;
-    }
-    if first == "--version" && args.next().is_none() {
-        println!("{}", concord_engine::VERSION);
+    if matches!(first.as_str(), "--version" | "-v") {
+        if args.next().is_some() {
+            eprintln!("[ERROR] {first} takes no arguments");
+            return ExitCode::FAILURE;
+        }
+        let version = concord_engine::VERSION;
+        if first == "-v" {
+            println!("Mihomo compatible Concord-{version}");
+        } else {
+            println!("{version}");
+        }
         return ExitCode::SUCCESS;
     }
-    if first == "-t" {
-        return match check::parse(args) {
-            Ok(options) => block_on(|| check::run(options)),
-            Err(message) => {
-                eprint!("[ERROR] {message}\n\n{}", check::USAGE);
-                ExitCode::FAILURE
-            }
-        };
-    }
-    if first == "run" {
+    if matches!(first.as_str(), "run" | "-t" | "-d" | "-f") {
+        if concord_platform::is_setuid_elevated() {
+            eprintln!("[ERROR] standalone modes are disabled when running setuid");
+            return ExitCode::FAILURE;
+        }
+        let implicit = first != "run";
+        let args = implicit.then_some(first).into_iter().chain(args);
         return match standalone::parse(args) {
+            Ok(standalone::Command::Check(options)) => block_on(|| check::run(options)),
             Ok(standalone::Command::Run(options)) => block_on(|| async {
                 let control = control(false, true);
-                standalone::run(control, options).await
+                standalone::run(control, options, implicit).await
             }),
             Ok(standalone::Command::Help) => {
                 print!("{}", standalone::USAGE);
