@@ -1,0 +1,40 @@
+name: ARM64 static core
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/ca-bundle
+      - name: Build and verify static musl executable
+        run: |
+          rust=$(sed -n 's/^channel = "\(.*\)"/\1/p' rust-toolchain.toml)
+          docker run --rm -i -v "$PWD:/work" -w /root -e RUSTUP_TOOLCHAIN="$rust" \
+            golang:1.26-alpine@sha256:4d2cf55d41880773be5cf6ad35fbdd53d3555d44e476a7892594482eac973bbe sh -eu <<'BUILD'
+          apk add --no-cache build-base cmake clang-dev llvm-dev git curl bash perl linux-headers python3 rustup
+          rustup-init -y --no-modify-path --profile minimal --default-toolchain "$RUSTUP_TOOLCHAIN"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          export LIBCLANG_PATH=$(dirname /usr/lib/llvm*/lib/libclang.so)
+          cd /work
+          bash tool/build-static-arm64.sh
+          mkdir /tmp/profile
+          printf 'rules:\n  - MATCH,DIRECT\n' > /tmp/profile/config.yaml
+          ./concord-linux-arm64-static -d /tmp/profile -t
+          ./concord-linux-arm64-static -v | grep '^Mihomo compatible Concord-'
+          sha256sum concord-linux-arm64-static > SHA256SUMS
+          BUILD
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: concord-linux-arm64-static
+          path: |
+            concord-linux-arm64-static
+            SHA256SUMS
+          if-no-files-found: error

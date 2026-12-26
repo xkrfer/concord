@@ -68,6 +68,10 @@ unsigned and macOS builds are not notarized. A rebuild number in the release tag
 Windows executable ends in `.exe` and its archive in `.zip`. [CHANGELOG.md](CHANGELOG.md) lists what each release
 changes.
 
+For ARM64 Linux routers, `concord-v<version>-linux-arm64-static` runs without shared libraries. It omits
+Tailscale. See [Running under a service manager](docs/usage.md#running-under-a-service-manager) for the
+`-d` and `-t` command lines.
+
 On Linux or macOS, run `shasum -a 256 <file>` and compare the digest with the line for that filename in `SHA256SUMS`.
 On Windows, use `Get-FileHash <file> -Algorithm SHA256` in PowerShell. Use the file only if the digests match.
 

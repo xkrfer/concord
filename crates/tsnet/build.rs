@@ -53,6 +53,16 @@ fn main() {
     if let Err(err) = remove(fs::remove_file(&library)) {
         fail(&format!("{}: {err}", library.display()));
     }
+    if cargo.env == "musl"
+        && var("CARGO_CFG_TARGET_FEATURE")
+            .split(',')
+            .any(|feature| feature == "crt-static")
+    {
+        if required {
+            fail("static musl cannot load the Tailscale shared library");
+        }
+        return;
+    }
     match build(&cargo, required) {
         Ok(built) => {
             println!("cargo:rustc-env=CONCORD_TSNET_LIBRARY={}", built.name);

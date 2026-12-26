@@ -151,8 +151,9 @@ class Release(unittest.TestCase):
         targets = re.findall(r"^ +target: (.*)$", WORKFLOW, re.M)
         self.assertEqual(len(set(targets)), 8)
         sums = []
-        for target in targets:
-            for suffix in ((".exe", ".zip") if "windows" in target else ("", ".tar.gz")):
+        for target in [*targets, "linux-arm64-static"]:
+            suffixes = (".exe", ".zip") if "windows" in target else ("", ".tar.gz")
+            for suffix in (("",) if target.endswith("-static") else suffixes):
                 name = "concord-v1.2.3" + build.replace("+", ".") + "-" + target + suffix
                 (self.downloads / name).write_bytes(name.encode())
                 sums.append(hashlib.sha256(name.encode()).hexdigest() + "  " + name)
@@ -229,7 +230,7 @@ class Release(unittest.TestCase):
         self.publish()
         release, = self.releases
         self.assertFalse(release["draft"])
-        self.assertEqual(len(release["assets"]), 17)
+        self.assertEqual(len(release["assets"]), 18)
         self.assertTrue(release["body"].startswith("$(false)\n"))
         self.assertNotIn("Old", release["body"])
         self.writes.clear()
@@ -258,7 +259,7 @@ class Release(unittest.TestCase):
                          {str(a["id"]) for a in broken})
         self.assertCountEqual([Path(c[-1]).name for c in self.writes if "POST" in c],
                               [a["name"] for a in broken])
-        self.assertEqual(assets[:14], good)
+        self.assertEqual(assets[:len(good)], good)
         self.assertFalse(release["draft"])
 
     def test_changed_draft(self):
@@ -280,7 +281,7 @@ class Release(unittest.TestCase):
             with patch("subprocess.check_output", changed):
                 self.assertRaises(SystemExit, runpy.run_path, str(ROOT / "tool/publish.py"))
             self.assertTrue(self.releases[0]["draft"])
-            self.assertEqual(len(self.releases[0]["assets"]), 0 if sequence == 1 else 17)
+            self.assertEqual(len(self.releases[0]["assets"]), 0 if sequence == 1 else 18)
 
     def test_resume(self):
         self.fixtures("+2")
@@ -294,7 +295,7 @@ class Release(unittest.TestCase):
         self.assertEqual(release["name"], "v1.2.3")
         self.assertEqual(release["tag_name"], "v1.2.3+2")
         self.assertIn("Build 2.", release["body"])
-        self.assertEqual(len(release["assets"]), 17)
+        self.assertEqual(len(release["assets"]), 18)
 
 
 if __name__ == "__main__":

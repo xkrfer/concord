@@ -54,6 +54,7 @@ notes += """
 
 Choose x86_64 or aarch64 and your OS (Linux glibc: gnu, musl: musl).
 Download the standalone executable or the archive with the Tailscale library.
+The `linux-arm64-static` executable runs without shared libraries and does not support Tailscale.
 Keep that library beside the executable. Binaries are unsigned and macOS builds are not notarized.
 
 Compare `shasum -a 256 <file>` or PowerShell `Get-FileHash <file> -Algorithm SHA256`
@@ -66,7 +67,7 @@ chmod +x concord
 """
 
 root = Path("release-assets")
-names = set()
+names = {f"concord-v{asset_version}-linux-arm64-static"}
 for cpu in ("x86_64", "aarch64"):
     for system in ("unknown-linux-gnu", "unknown-linux-musl", "apple-darwin", "pc-windows-msvc"):
         stem = f"concord-v{asset_version}-{cpu}-{system}"

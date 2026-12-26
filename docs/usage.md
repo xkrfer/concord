@@ -26,6 +26,13 @@ warns and Concord runs without Tailscale.
 
 Android's `libconcord.so` is built by the embedding application with the Android NDK.
 
+For a single ARM64 Linux executable, run `bash tool/build-static-arm64.sh` on Linux with an
+`aarch64-unknown-linux-musl` Rust target, a matching C/C++ toolchain, CMake, libclang, make and binutils.
+When cross-compiling, configure Cargo's target linker and the target-specific `CC`, `CXX`, `AR` and bindgen
+sysroot. The script builds with jemalloc, checks the ELF architecture and rejects an interpreter or shared
+library dependencies. Its optional argument sets the output path (default `concord-linux-arm64-static`).
+Static musl cannot load the Tailscale library.
+
 ## Running
 
 ```sh

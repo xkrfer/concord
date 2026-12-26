@@ -957,7 +957,11 @@ HTTP/3 connections are closed with a CONNECTION_CLOSE.
 
 ## `linux-musl` Builds
 
-Official releases for `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` enable jemalloc.
+The additional `linux-arm64-static` executable uses jemalloc and needs no shared libraries. It cannot run
+`mesh.tailscale`. Like the dynamically linked builds, it uses Concord's own selection and fake-IP caches;
+switching from mihomo leaves `cache.db` untouched and does not import its contents.
+
+Official releases named `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` enable jemalloc.
 They link musl dynamically so the core can load the Tailscale library from the release archive.
 Install the musl versions of `libstdc++.so.6` and `libgcc_s.so.1` (on Alpine, `apk add libstdc++ libgcc`).
 
